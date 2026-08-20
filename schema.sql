@@ -4,12 +4,14 @@
 -- upgrading to the exercise-pool model, use the incremental migration
 -- script instead — don't re-run this whole file against a live database.
 --
--- No auth is used, so Row Level Security is disabled on all tables below —
--- anyone with the anon key can read/write. Fine for a single-user personal
--- app used only from your own devices; do not put anything sensitive here.
--- (New Supabase projects auto-enable RLS on tables created via SQL, so the
--- explicit "disable row level security" statements at the bottom of this
--- file are required, not just documentation.)
+-- No auth is used. Instead, Row Level Security is enabled on every table
+-- with a policy that requires a shared-secret header (x-app-secret) sent by
+-- the client on every request — see js/config.js (APP_SECRET) and
+-- js/supabaseClient.js (which attaches the header). This isn't real
+-- authentication (the secret ships in the deployed JS, same as the anon
+-- key), but it stops casual scraping/bots from reading or writing your data
+-- via the public anon key alone. Do not put anything sensitive here
+-- regardless.
 
 create extension if not exists pgcrypto;
 
@@ -152,13 +154,37 @@ union all select 'Lower B', id, 4 from exercises where name = 'Hip Thrust Machin
 union all select 'Lower B', id, 5 from exercises where name = 'Cable Crunch';
 
 -- ---------------------------------------------------------------------------
--- Disable RLS explicitly. Supabase auto-enables it on tables created via the
--- SQL editor; with no policies defined that silently blocks all anon-key
--- access. Since this app has no auth, disable it outright instead.
+-- Row Level Security: require the shared-secret header on every request.
+-- Replace 'REPLACE_WITH_YOUR_SECRET' below with the same value you put in
+-- js/config.js as APP_SECRET, on all 6 policies.
 -- ---------------------------------------------------------------------------
-alter table exercises disable row level security;
-alter table workout_exercises disable row level security;
-alter table sessions disable row level security;
-alter table session_sets disable row level security;
-alter table session_notes disable row level security;
-alter table body_measurements disable row level security;
+alter table exercises enable row level security;
+alter table workout_exercises enable row level security;
+alter table sessions enable row level security;
+alter table session_sets enable row level security;
+alter table session_notes enable row level security;
+alter table body_measurements enable row level security;
+
+create policy "app access" on exercises for all
+  using (current_setting('request.headers', true)::json->>'x-app-secret' = 'REPLACE_WITH_YOUR_SECRET')
+  with check (current_setting('request.headers', true)::json->>'x-app-secret' = 'REPLACE_WITH_YOUR_SECRET');
+
+create policy "app access" on workout_exercises for all
+  using (current_setting('request.headers', true)::json->>'x-app-secret' = 'REPLACE_WITH_YOUR_SECRET')
+  with check (current_setting('request.headers', true)::json->>'x-app-secret' = 'REPLACE_WITH_YOUR_SECRET');
+
+create policy "app access" on sessions for all
+  using (current_setting('request.headers', true)::json->>'x-app-secret' = 'REPLACE_WITH_YOUR_SECRET')
+  with check (current_setting('request.headers', true)::json->>'x-app-secret' = 'REPLACE_WITH_YOUR_SECRET');
+
+create policy "app access" on session_sets for all
+  using (current_setting('request.headers', true)::json->>'x-app-secret' = 'REPLACE_WITH_YOUR_SECRET')
+  with check (current_setting('request.headers', true)::json->>'x-app-secret' = 'REPLACE_WITH_YOUR_SECRET');
+
+create policy "app access" on session_notes for all
+  using (current_setting('request.headers', true)::json->>'x-app-secret' = 'REPLACE_WITH_YOUR_SECRET')
+  with check (current_setting('request.headers', true)::json->>'x-app-secret' = 'REPLACE_WITH_YOUR_SECRET');
+
+create policy "app access" on body_measurements for all
+  using (current_setting('request.headers', true)::json->>'x-app-secret' = 'REPLACE_WITH_YOUR_SECRET')
+  with check (current_setting('request.headers', true)::json->>'x-app-secret' = 'REPLACE_WITH_YOUR_SECRET');
