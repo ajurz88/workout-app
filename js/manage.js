@@ -7,6 +7,10 @@ import {
   getWorkoutAssignmentsForDay,
   addExerciseToDay,
   removeExerciseFromDay,
+  swapAssignmentOrder,
+  setAssignmentOrder,
+  setSupersetWithNext,
+  groupIntoBlocks,
 } from './db.js';
 import { exportAllData } from './export.js';
 import { isDarkMode, toggleTheme } from './theme.js';
@@ -47,6 +51,7 @@ export async function renderManage() {
           <label>Reps Label (e.g. "8-12" or "10 min")<input type="text" id="ex-reps-label" required /></label>
           <label>Rest (seconds, used by timer)<input type="number" id="ex-rest-seconds" min="0" required /></label>
           <label>Rest Label (e.g. "60-90 sec")<input type="text" id="ex-rest-label" required /></label>
+          <label>Cue (optional, e.g. "elbows tucked")<input type="text" id="ex-cue" /></label>
           <div class="form-actions">
             <button type="submit" class="primary-btn">Save</button>
             <button type="button" id="exercise-delete-btn" class="danger-btn" style="display:none">Delete</button>
@@ -129,18 +134,7 @@ function renderDaySections() {
         ${
           assignments[day].length === 0
             ? '<p class="muted">No exercises assigned yet.</p>'
-            : assignments[day]
-                .map(
-                  (a) => `
-              <div class="manage-assigned-row">
-                <div>
-                  <span class="manage-row-name">${a.exercises.name}</span>
-                  <span class="manage-row-detail">${a.exercises.sets_label} × ${a.exercises.reps_label} · rest ${a.exercises.rest_label}</span>
-                </div>
-                <button class="remove-assignment-btn" data-assignment-id="${a.id}" title="Remove from ${day}">✕</button>
-              </div>`
-                )
-                .join('')
+            : renderDayAssignments(day)
         }
       </div>
       <button class="secondary-btn add-to-day-btn" data-day="${day}">+ Add Exercise to ${day}</button>
@@ -154,6 +148,81 @@ function renderDaySections() {
   sectionsEl.querySelectorAll('.remove-assignment-btn').forEach((btn) => {
     btn.addEventListener('click', () => handleRemoveFromDay(btn.dataset.assignmentId));
   });
+  sectionsEl.querySelectorAll('.move-btn').forEach((btn) => {
+    btn.addEventListener('click', () => handleMove(btn.dataset.day, Number(btn.dataset.index), Number(btn.dataset.dir)));
+  });
+  sectionsEl.querySelectorAll('.superset-link-btn').forEach((btn) => {
+    btn.addEventListener('click', () => handleToggleSuperset(btn.dataset.day, Number(btn.dataset.index)));
+  });
+}
+
+// Each assigned exercise gets its plan label (1, 2a, 2b, ...), up/down
+// buttons, and — between it and the next one — a toggle that links the two
+// into a superset.
+function renderDayAssignments(day) {
+  const list = assignments[day];
+  const labels = new Map();
+  groupIntoBlocks(list).forEach((block) => block.members.forEach((m) => labels.set(m.item.id, m.label)));
+
+  return list
+    .map((a, i) => {
+      const ex = a.exercises;
+      const isLast = i === list.length - 1;
+      const linked = !!a.superset_with_next && !isLast;
+      const inSuperset = linked || (i > 0 && !!list[i - 1].superset_with_next);
+      return `
+      <div class="manage-assigned-row${inSuperset ? ' in-superset' : ''}">
+        <span class="exercise-label">${labels.get(a.id)}</span>
+        <div class="manage-assigned-main">
+          <span class="manage-row-name">${ex.name}</span>
+          <span class="manage-row-detail">${ex.sets_label} × ${ex.reps_label} · rest ${ex.rest_label}</span>
+        </div>
+        <div class="manage-assigned-actions">
+          <button class="move-btn" data-day="${day}" data-index="${i}" data-dir="-1" title="Move up" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button class="move-btn" data-day="${day}" data-index="${i}" data-dir="1" title="Move down" ${isLast ? 'disabled' : ''}>↓</button>
+          <button class="remove-assignment-btn" data-assignment-id="${a.id}" title="Remove from ${day}">✕</button>
+        </div>
+      </div>
+      ${
+        isLast
+          ? ''
+          : `<button class="superset-link-btn${linked ? ' linked' : ''}" data-day="${day}" data-index="${i}">
+              ${linked ? '⛓ Superset — tap to unlink' : '+ Superset with next'}
+            </button>`
+      }`;
+    })
+    .join('');
+}
+
+async function handleMove(day, index, dir) {
+  const list = assignments[day];
+  const other = index + dir;
+  if (other < 0 || other >= list.length) return;
+  try {
+    // Order indexes may have gaps or duplicates from older edits, so
+    // renumber the whole day before swapping to make the swap reliable.
+    const needsRenumber = list.some((a, i) => a.order_index !== i + 1);
+    if (needsRenumber) {
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].order_index !== i + 1) await setAssignmentOrder(list[i].id, i + 1);
+        list[i].order_index = i + 1;
+      }
+    }
+    await swapAssignmentOrder(list[index], list[other]);
+    await loadAll();
+  } catch (e) {
+    alert(`Could not move exercise: ${e.message}`);
+  }
+}
+
+async function handleToggleSuperset(day, index) {
+  const a = assignments[day][index];
+  try {
+    await setSupersetWithNext(a.id, !a.superset_with_next);
+    await loadAll();
+  } catch (e) {
+    alert(`Could not update superset: ${e.message}`);
+  }
 }
 
 function openForm(id) {
@@ -171,6 +240,7 @@ function openForm(id) {
     document.getElementById('ex-reps-label').value = ex.reps_label;
     document.getElementById('ex-rest-seconds').value = ex.rest_seconds;
     document.getElementById('ex-rest-label').value = ex.rest_label;
+    document.getElementById('ex-cue').value = ex.cue || '';
     deleteBtn.style.display = 'block';
   } else {
     title.textContent = 'New Exercise';
@@ -195,6 +265,7 @@ async function handleSubmit(evt) {
     reps_label: document.getElementById('ex-reps-label').value.trim(),
     rest_seconds: parseInt(document.getElementById('ex-rest-seconds').value, 10),
     rest_label: document.getElementById('ex-rest-label').value.trim(),
+    cue: document.getElementById('ex-cue').value.trim() || null,
   };
 
   try {

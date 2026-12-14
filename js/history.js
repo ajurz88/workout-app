@@ -14,7 +14,7 @@ const root = () => document.getElementById('view-history');
 
 let currentSessionId = null;
 let currentSets = [];
-let currentNotesByExercise = {}; // exercise_name -> { id, note } | undefined
+let currentNotesByExercise = {}; // exercise_name -> { id, note, exerciseId } | undefined
 let editMode = false;
 
 const DAY_ABBR = { 'Upper A': 'UA', 'Lower A': 'LA', 'Upper B': 'UB', 'Lower B': 'LB' };
@@ -173,7 +173,7 @@ async function refreshData() {
   currentSets = sets;
   currentNotesByExercise = {};
   notes.forEach((n) => {
-    currentNotesByExercise[n.exercise_name] = { id: n.id, note: n.note };
+    currentNotesByExercise[n.exercise_name] = { id: n.id, note: n.note, exerciseId: n.exercise_id };
   });
 }
 
@@ -208,6 +208,10 @@ function renderBody() {
     if (!grouped[s.exercise_name]) grouped[s.exercise_name] = [];
     grouped[s.exercise_name].push(s);
   });
+  // Exercises with a comment but no sets (comment-only entries) still show.
+  Object.keys(currentNotesByExercise).forEach((name) => {
+    if (!grouped[name]) grouped[name] = [];
+  });
 
   bodyEl.innerHTML = Object.entries(grouped)
     .map(([name, rows]) => {
@@ -230,7 +234,7 @@ function renderBody() {
             .join('');
 
       const existingNote = currentNotesByExercise[name];
-      const exerciseId = rows[0].exercise_id || '';
+      const exerciseId = (rows[0] && rows[0].exercise_id) || (existingNote && existingNote.exerciseId) || '';
       const notesHtml = editMode
         ? `<textarea class="edit-note" data-exercise="${name}" data-exercise-id="${exerciseId}" placeholder="Notes (optional)">${
             existingNote ? existingNote.note : ''

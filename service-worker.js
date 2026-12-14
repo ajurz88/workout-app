@@ -1,4 +1,4 @@
-const CACHE_NAME = 'workout-tracker-v16';
+const CACHE_NAME = 'workout-tracker-v19';
 const APP_SHELL = [
   './',
   './index.html',
@@ -19,6 +19,7 @@ const APP_SHELL = [
   './js/export.js',
   './js/theme.js',
   './js/gymBarcode.js',
+  './js/workoutTimer.js',
   './icons/icon-192.png?v=3',
   './icons/icon-512.png?v=3',
   './icons/apple-touch-icon.png?v=3',

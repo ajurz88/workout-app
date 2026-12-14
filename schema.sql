@@ -27,6 +27,7 @@ create table if not exists exercises (
   reps_label   text not null,          -- display label, e.g. "4-6" or "10 min"
   rest_seconds int  not null default 0,-- seconds used by the rest timer
   rest_label   text not null,          -- display label, e.g. "2.5-3 min"
+  cue          text,                   -- optional form cue, e.g. "elbows tucked"
   created_at   timestamptz not null default now()
 );
 
@@ -39,6 +40,7 @@ create table if not exists workout_exercises (
   day          text not null,          -- 'Upper A' | 'Lower A' | 'Upper B' | 'Lower B'
   exercise_id  uuid not null references exercises(id) on delete cascade,
   order_index  int  not null default 0,
+  superset_with_next boolean not null default false, -- done back-to-back with the next exercise
   created_at   timestamptz not null default now()
 );
 

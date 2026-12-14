@@ -1,7 +1,8 @@
-import { DAYS, getExercisesForDay, getLastLoggedSets, getMostRecentSession, saveSession } from './db.js';
+import { DAYS, getExercisesForDay, getLastLoggedSets, getMostRecentSession, groupIntoBlocks, saveSession } from './db.js';
 import { startRestTimer } from './timer.js';
 import { openExerciseHistory } from './exerciseHistory.js';
 import { openGymBarcode } from './gymBarcode.js';
+import { formatElapsed, getWorkoutTimer, renderWorkoutTimer, startWorkoutTimer, stopWorkoutTimer } from './workoutTimer.js';
 
 const root = () => document.getElementById('view-today');
 const DRAFT_KEY = 'workout-tracker-draft-v1';
@@ -17,6 +18,7 @@ export async function renderToday() {
   const container = root();
   container.innerHTML = `
     <h1 class="view-title">Today</h1>
+    <div id="workout-timer-bar" class="workout-timer-bar"></div>
     <button id="gym-checkin-btn" class="secondary-btn">🎫 Gym Check-In</button>
     <div class="day-picker">
       ${DAYS.map((d) => `<button class="day-btn" data-day="${d}"><span class="day-btn-next">Next</span>${d}</button>`).join('')}
@@ -25,6 +27,7 @@ export async function renderToday() {
   `;
 
   document.getElementById('gym-checkin-btn').addEventListener('click', openGymBarcode);
+  renderWorkoutTimer();
 
   container.querySelectorAll('.day-btn').forEach((btn) => {
     btn.addEventListener('click', () => selectDay(btn.dataset.day));
@@ -111,7 +114,7 @@ async function selectDay(day) {
 
   logEl.innerHTML = `
     ${restoredFromDraft ? '<p class="muted draft-restored">Draft restored from earlier.</p>' : ''}
-    ${exercises.map(renderExerciseCard).join('')}
+    ${groupIntoBlocks(exercises).map(renderBlock).join('')}
     <div class="save-session-bar">
       <input type="date" id="session-date" value="${state.date}" />
       <button id="save-session-btn" class="primary-btn">Save Session</button>
@@ -130,7 +133,37 @@ async function selectDay(day) {
   document.getElementById('clear-draft-btn').addEventListener('click', handleClearDraft);
 }
 
-function renderExerciseCard(ex) {
+// A block is one exercise, or a superset of exercises done back-to-back.
+// In a superset the rest timer only appears on the set that ends a round:
+// the last exercise in the group that has a set at that position (so if
+// the second exercise has fewer sets, the first one's extra sets keep it).
+function renderBlock(block) {
+  if (!block.superset) {
+    const { item, label } = block.members[0];
+    return renderExerciseCard(item, label, () => true, false);
+  }
+
+  const setCounts = block.members.map((m) => dayState[currentDay].logs[m.item.id].length);
+  const cards = block.members
+    .map(({ item, label }, mi) =>
+      renderExerciseCard(item, label, (setIdx) => !setCounts.slice(mi + 1).some((n) => n > setIdx), true)
+    )
+    .join('');
+  const lastEx = block.members[block.members.length - 1].item;
+  const names = block.members.map((m) => m.label).join(' + ');
+
+  return `
+    <div class="superset-group">
+      <div class="superset-header">
+        <span class="superset-badge">Superset ${names}</span>
+        <span class="superset-rest">rest ${lastEx.rest_label} after each round</span>
+      </div>
+      ${cards}
+    </div>
+  `;
+}
+
+function renderExerciseCard(ex, label, showRestForSet, inSuperset) {
   const state = dayState[currentDay];
   const last = lastLogged[ex.id];
 
@@ -144,7 +177,11 @@ function renderExerciseCard(ex) {
         <span class="last-set-value">${lastLabel}</span>
         <input type="number" inputmode="decimal" class="weight-input" placeholder="kg" value="${set.weight}" />
         <input type="number" inputmode="numeric" class="reps-input" placeholder="reps" value="${set.reps}" />
-        <button class="rest-btn" title="Start rest timer">⏱</button>
+        ${
+          showRestForSet(i)
+            ? '<button class="rest-btn" title="Start rest timer">⏱</button>'
+            : '<span class="rest-btn-placeholder" title="Go straight to the next exercise">→</span>'
+        }
       </div>`;
     })
     .join('');
@@ -153,10 +190,13 @@ function renderExerciseCard(ex) {
     <div class="exercise-card">
       <div class="exercise-header">
         <div class="exercise-header-top">
-          <span class="exercise-name">${ex.name}</span>
+          <span class="exercise-name"><span class="exercise-label">${label}</span>${ex.name}</span>
           <button class="history-btn" data-exercise-id="${ex.id}" data-exercise-name="${ex.name}" title="View history">📈 History</button>
         </div>
-        <span class="exercise-target">${ex.sets_label} × ${ex.reps_label} · rest ${ex.rest_label}</span>
+        <span class="exercise-target">${ex.sets_label} × ${ex.reps_label}${
+          inSuperset ? '' : ` · rest ${ex.rest_label}`
+        }</span>
+        ${ex.cue ? `<span class="exercise-cue">${ex.cue}</span>` : ''}
       </div>
       ${rows}
       <textarea class="exercise-note" data-exercise="${ex.id}" placeholder="Notes (optional)">${state.notes[ex.id]}</textarea>
@@ -176,16 +216,18 @@ function wireExerciseInputs() {
     const restBtn = row.querySelector('.rest-btn');
 
     weightInput.addEventListener('input', () => {
+      startWorkoutTimer(currentDay); // no-op if already running
       state.logs[exId][setIdx].weight = weightInput.value;
       persistDraft();
       updateActiveHighlight(exId);
     });
     repsInput.addEventListener('input', () => {
+      startWorkoutTimer(currentDay);
       state.logs[exId][setIdx].reps = repsInput.value;
       persistDraft();
       updateActiveHighlight(exId);
     });
-    restBtn.addEventListener('click', () => {
+    restBtn?.addEventListener('click', () => {
       const ex = exercises.find((e) => e.id === exId);
       startRestTimer(ex.rest_seconds, ex.name);
     });
@@ -234,14 +276,17 @@ async function handleSave() {
     });
   });
 
-  if (sets.length === 0) {
-    alert('Log at least one set before saving.');
-    return;
-  }
-
+  // Comments are saved even for exercises with no sets logged (e.g. one
+  // skipped because of a sore shoulder), so a session only needs one or
+  // the other to be worth saving.
   const notes = exercises
     .filter((ex) => state.notes[ex.id] && state.notes[ex.id].trim() !== '')
     .map((ex) => ({ exerciseId: ex.id, exerciseName: ex.name, note: state.notes[ex.id].trim() }));
+
+  if (sets.length === 0 && notes.length === 0) {
+    alert('Log at least one set or comment before saving.');
+    return;
+  }
 
   const btn = document.getElementById('save-session-btn');
   btn.disabled = true;
@@ -251,7 +296,9 @@ async function handleSave() {
     await saveSession(currentDay, sessionDate, sets, notes);
     delete dayState[currentDay];
     clearDraft(currentDay);
-    alert('Session saved.');
+    const timer = getWorkoutTimer();
+    stopWorkoutTimer();
+    alert(timer ? `Session saved. Workout time: ${formatElapsed(Date.now() - timer.startedAt)}` : 'Session saved.');
     await selectDay(currentDay);
   } catch (e) {
     alert(`Could not save session: ${e.message}`);
@@ -264,6 +311,7 @@ function handleClearDraft() {
   if (!confirm('Clear all unsaved entries for this day?')) return;
   delete dayState[currentDay];
   clearDraft(currentDay);
+  if (getWorkoutTimer()?.day === currentDay) stopWorkoutTimer();
   selectDay(currentDay);
 }
 

@@ -39,11 +39,35 @@ export async function deletePoolExercise(id) {
 export async function getExercisesForDay(day) {
   const { data, error } = await supabase
     .from('workout_exercises')
-    .select('order_index, exercises(*)')
+    .select('*, exercises(*)')
     .eq('day', day)
     .order('order_index', { ascending: true });
   if (error) throw error;
-  return data.filter((row) => row.exercises).map((row) => ({ ...row.exercises, order_index: row.order_index }));
+  return data.filter((row) => row.exercises).map((row) => ({
+    ...row.exercises,
+    order_index: row.order_index,
+    superset_with_next: !!row.superset_with_next,
+  }));
+}
+
+// Groups a day's ordered exercises into blocks: a lone exercise, or a
+// superset (a run of exercises each flagged superset_with_next, plus the
+// one after the last flag). Each exercise gets a plan label like "3" or
+// "2a"/"2b" so the app matches how the plan is written.
+export function groupIntoBlocks(items, isLinked = (it) => !!it.superset_with_next) {
+  const blocks = [];
+  items.forEach((item, i) => {
+    const prevLinked = i > 0 && isLinked(items[i - 1]);
+    if (prevLinked) blocks[blocks.length - 1].push(item);
+    else blocks.push([item]);
+  });
+  return blocks.map((members, bi) => ({
+    superset: members.length > 1,
+    members: members.map((item, mi) => ({
+      item,
+      label: members.length > 1 ? `${bi + 1}${String.fromCharCode(97 + mi)}` : `${bi + 1}`,
+    })),
+  }));
 }
 
 // Like getExercisesForDay, but keeps the workout_exercises row id so Manage
@@ -51,7 +75,7 @@ export async function getExercisesForDay(day) {
 export async function getWorkoutAssignmentsForDay(day) {
   const { data, error } = await supabase
     .from('workout_exercises')
-    .select('id, order_index, exercise_id, exercises(*)')
+    .select('*, exercises(*)')
     .eq('day', day)
     .order('order_index', { ascending: true });
   if (error) throw error;
@@ -80,6 +104,28 @@ export async function removeExerciseFromDay(assignmentId) {
   if (error) throw error;
 }
 
+export async function setAssignmentOrder(assignmentId, orderIndex) {
+  const { error } = await supabase.from('workout_exercises').update({ order_index: orderIndex }).eq('id', assignmentId);
+  if (error) throw error;
+}
+
+// Swaps the positions of two assignments on the same day.
+export async function swapAssignmentOrder(a, b) {
+  const first = await supabase.from('workout_exercises').update({ order_index: b.order_index }).eq('id', a.id);
+  if (first.error) throw first.error;
+  const second = await supabase.from('workout_exercises').update({ order_index: a.order_index }).eq('id', b.id);
+  if (second.error) throw second.error;
+}
+
+// Marks this assignment as supersetted with the one after it (or unlinks it).
+export async function setSupersetWithNext(assignmentId, linked) {
+  const { error } = await supabase
+    .from('workout_exercises')
+    .update({ superset_with_next: linked })
+    .eq('id', assignmentId);
+  if (error) throw error;
+}
+
 // ---------------------------------------------------------------------------
 // sessions + session_sets
 // ---------------------------------------------------------------------------
@@ -100,8 +146,12 @@ export async function saveSession(day, sessionDate, sets, notes) {
     reps: s.reps,
   }));
 
-  const { error: setsError } = await supabase.from('session_sets').insert(rows);
-  if (setsError) throw setsError;
+  // A session can be comment-only (e.g. an exercise skipped with a note
+  // explaining why), so there may be no sets to insert.
+  if (rows.length > 0) {
+    const { error: setsError } = await supabase.from('session_sets').insert(rows);
+    if (setsError) throw setsError;
+  }
 
   if (notes && notes.length > 0) {
     const noteRows = notes.map((n) => ({
@@ -217,6 +267,17 @@ export async function getSessionNotes(sessionId) {
     .from('session_notes')
     .select('*')
     .eq('session_id', sessionId);
+  if (error) throw error;
+  return data;
+}
+
+// All notes ever written for this exercise, with their session's date, for
+// the per-exercise history overlay on Today.
+export async function getSessionNotesForExercise(exerciseName) {
+  const { data, error } = await supabase
+    .from('session_notes')
+    .select('*, sessions!inner(session_date, day)')
+    .eq('exercise_name', exerciseName);
   if (error) throw error;
   return data;
 }
