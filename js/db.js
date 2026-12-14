@@ -129,10 +129,12 @@ export async function setSupersetWithNext(assignmentId, linked) {
 // ---------------------------------------------------------------------------
 // sessions + session_sets
 // ---------------------------------------------------------------------------
-export async function saveSession(day, sessionDate, sets, notes) {
+export async function saveSession(day, sessionDate, sets, notes, durationSeconds = null) {
+  const sessionRow = { day, session_date: sessionDate };
+  if (durationSeconds) sessionRow.duration_seconds = durationSeconds;
   const { data: session, error: sessionError } = await supabase
     .from('sessions')
-    .insert({ day, session_date: sessionDate })
+    .insert(sessionRow)
     .select()
     .single();
   if (sessionError) throw sessionError;
@@ -318,7 +320,7 @@ export async function deleteSession(id) {
 export async function getAllSessionSetsFlat() {
   const { data, error } = await supabase
     .from('session_sets')
-    .select('session_id, exercise_name, set_number, weight, reps, sessions!inner(session_date, day)');
+    .select('session_id, exercise_name, set_number, weight, reps, sessions!inner(session_date, day, duration_seconds)');
   if (error) throw error;
 
   // Sort client-side — ordering across the joined sessions table isn't

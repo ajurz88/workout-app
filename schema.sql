@@ -54,6 +54,7 @@ create table if not exists sessions (
   id            uuid primary key default gen_random_uuid(),
   day           text not null,
   session_date  date not null,
+  duration_seconds int,                 -- total workout time from the workout timer (null if not timed)
   created_at    timestamptz not null default now()
 );
 

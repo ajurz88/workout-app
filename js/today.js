@@ -93,13 +93,6 @@ async function selectDay(day) {
   const state = dayState[day];
   if (!state.date) state.date = todayISO();
 
-  exercises.forEach((ex) => {
-    if (!state.logs[ex.id]) {
-      state.logs[ex.id] = Array.from({ length: ex.target_sets }, () => ({ weight: '', reps: '' }));
-    }
-    if (state.notes[ex.id] === undefined) state.notes[ex.id] = '';
-  });
-
   lastLogged = {};
   try {
     const results = await Promise.all(
@@ -111,6 +104,20 @@ async function selectDay(day) {
   } catch (e) {
     // Non-fatal — logging still works without "last time" reference data.
   }
+
+  // New rows start with last session's weight for the same set, so you only
+  // type reps (or adjust the weight). Reps stay empty, and a set is only
+  // saved once it has reps, so pre-filled sets you skip aren't logged.
+  // Rows restored from a draft keep whatever you had typed.
+  exercises.forEach((ex) => {
+    if (!state.logs[ex.id]) {
+      state.logs[ex.id] = Array.from({ length: ex.target_sets }, (_, i) => ({
+        weight: prefillWeight(lastLogged[ex.id], i),
+        reps: '',
+      }));
+    }
+    if (state.notes[ex.id] === undefined) state.notes[ex.id] = '';
+  });
 
   logEl.innerHTML = `
     ${restoredFromDraft ? '<p class="muted draft-restored">Draft restored from earlier.</p>' : ''}
@@ -247,6 +254,15 @@ function wireExerciseInputs() {
   });
 }
 
+// Weight from the same set number last time; if last time had fewer sets,
+// the weight of its final set.
+function prefillWeight(last, setIdx) {
+  if (!last || !last.sets || last.sets.length === 0) return '';
+  const same = last.sets.find((st) => st.set_number === setIdx + 1);
+  const weight = same ? same.weight : last.sets[last.sets.length - 1].weight;
+  return weight === null || weight === undefined ? '' : String(weight);
+}
+
 function updateActiveHighlight(exId) {
   const logEl = document.getElementById('today-log');
   const rows = logEl.querySelectorAll(`.set-row[data-exercise="${exId}"]`);
@@ -292,13 +308,18 @@ async function handleSave() {
   btn.disabled = true;
   btn.textContent = 'Saving...';
 
+  // Only a timer started for this day counts towards this session.
+  const timer = getWorkoutTimer();
+  const timerForThisDay = timer && (!timer.day || timer.day === currentDay) ? timer : null;
+  const durationMs = timerForThisDay ? Date.now() - timerForThisDay.startedAt : null;
+  const durationSeconds = durationMs ? Math.round(durationMs / 1000) : null;
+
   try {
-    await saveSession(currentDay, sessionDate, sets, notes);
+    await saveSession(currentDay, sessionDate, sets, notes, durationSeconds);
     delete dayState[currentDay];
     clearDraft(currentDay);
-    const timer = getWorkoutTimer();
-    stopWorkoutTimer();
-    alert(timer ? `Session saved. Workout time: ${formatElapsed(Date.now() - timer.startedAt)}` : 'Session saved.');
+    if (timerForThisDay) stopWorkoutTimer();
+    alert(durationMs ? `Session saved. Workout time: ${formatElapsed(durationMs)}` : 'Session saved.');
     await selectDay(currentDay);
   } catch (e) {
     alert(`Could not save session: ${e.message}`);

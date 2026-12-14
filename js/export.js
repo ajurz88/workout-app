@@ -20,10 +20,11 @@ export async function exportAllData() {
     s.weight,
     s.reps,
     notesByKey[`${s.session_id}__${s.exercise_name}`] || '',
+    s.sessions.duration_seconds ? Math.round(s.sessions.duration_seconds / 60) : '',
   ]);
   downloadCsv(
     'workout_history.csv',
-    toCsv(['date', 'day', 'exercise', 'set_number', 'weight_kg', 'reps', 'note'], workoutRows)
+    toCsv(['date', 'day', 'exercise', 'set_number', 'weight_kg', 'reps', 'note', 'session_minutes'], workoutRows)
   );
 
   const measurementRows = measurements.map((m) => [

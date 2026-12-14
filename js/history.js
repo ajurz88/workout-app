@@ -9,6 +9,7 @@ import {
   updateSessionNote,
   deleteSessionNote,
 } from './db.js';
+import { formatElapsed } from './workoutTimer.js';
 
 const root = () => document.getElementById('view-history');
 
@@ -58,7 +59,7 @@ async function loadList() {
         (s) => `
         <button class="history-row" data-session="${s.id}">
           <span class="history-date">${formatDate(s.session_date)}</span>
-          <span class="history-day">${s.day}</span>
+          <span class="history-day">${s.day}${s.duration_seconds ? ` · ${formatElapsed(s.duration_seconds * 1000)}` : ''}</span>
         </button>`
       )
       .join('');
@@ -152,7 +153,9 @@ async function openDetail(sessionId, sessions) {
   const titleEl = document.getElementById('session-detail-title');
   const bodyEl = document.getElementById('session-detail-body');
 
-  titleEl.textContent = `${session.day} · ${formatDate(session.session_date)}`;
+  titleEl.textContent = `${session.day} · ${formatDate(session.session_date)}${
+    session.duration_seconds ? ` · ${formatElapsed(session.duration_seconds * 1000)}` : ''
+  }`;
   bodyEl.innerHTML = '<p class="muted">Loading...</p>';
   overlay.classList.add('visible');
   renderActions();
